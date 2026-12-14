@@ -1150,7 +1150,8 @@
 
     window.addEventListener('DOMContentLoaded', async () => {
         if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('./sw.js').then(() => {
+            navigator.serviceWorker.register('./sw.js').then((reg) => {
+                reg.update();
                 console.log('✅ Service Worker PWA opérationnel');
             }).catch(err => console.log('SW ERREUR :', err));
         }
@@ -2620,15 +2621,30 @@
         reader.onload = async function(e) {
             try {
                 const donneesImportees = JSON.parse(e.target.result);
-                if(!donneesImportees.nom || !donneesImportees.niveaux) {
-                    alert("❌ Fichier JSON invalide.");
+                if (!donneesImportees || typeof donneesImportees !== 'object' || Array.isArray(donneesImportees)) {
+                    alert("❌ Fichier JSON invalide (structure non reconnue).");
                     return;
                 }
-                if(!donneesImportees.id) donneesImportees.id = Date.now();
+
+                // Normalisation des champs essentiels pour accepter config.json, config_chantier_*.json ou rapport_base64_*.json
+                if (!donneesImportees.nom && donneesImportees.nom_chantier) {
+                    donneesImportees.nom = donneesImportees.nom_chantier;
+                }
+                if (!donneesImportees.nom) {
+                    donneesImportees.nom = file.name.replace(/\.json$/i, '').replace(/^config_chantier_/i, '');
+                }
+                if (!Array.isArray(donneesImportees.niveaux)) donneesImportees.niveaux = [];
+                if (!Array.isArray(donneesImportees.entreprises)) donneesImportees.entreprises = [];
+                if (!Array.isArray(donneesImportees.puces)) donneesImportees.puces = donneesImportees.constatations_puces || [];
+                if (!Array.isArray(donneesImportees.notes)) donneesImportees.notes = donneesImportees.notes_associees || [];
+                if (!Array.isArray(donneesImportees.planningsGantt)) donneesImportees.planningsGantt = donneesImportees.plannings_gantt || [];
+
+                if (!donneesImportees.id) donneesImportees.id = Date.now() + Math.floor(Math.random() * 1000);
                 delete donneesImportees.surLeCloud;
 
-                const indexExistant = listeTousChantiers.findIndex(c => c.nom.toLowerCase() === donneesImportees.nom.toLowerCase());
-                if(indexExistant !== -1) {
+                listeTousChantiers = (Array.isArray(listeTousChantiers) ? listeTousChantiers : []).filter(c => c && typeof c === 'object' && c.nom);
+                const indexExistant = listeTousChantiers.findIndex(c => c.id == donneesImportees.id || (c.nom && c.nom.toLowerCase() === donneesImportees.nom.toLowerCase()));
+                if (indexExistant !== -1) {
                     listeTousChantiers[indexExistant] = donneesImportees;
                 } else {
                     listeTousChantiers.push(donneesImportees);
@@ -2637,9 +2653,10 @@
                 await sauvegarderUnChantierDansIndexedDB(donneesImportees);
                 rafraichirVueAccueil();
                 ouvrirEtChargerChantier(donneesImportees.id);
-                alert(`📁 Chantier "${donneesImportees.nom}" importé !`);
+                alert(`📁 Chantier "${donneesImportees.nom}" importé avec succès !`);
             } catch (err) {
-                alert("❌ Erreur JSON.");
+                console.error("Erreur import JSON :", err);
+                alert("❌ Erreur lors de l'importation du fichier JSON : " + (err?.message || err));
             }
         };
         reader.readAsText(file);
