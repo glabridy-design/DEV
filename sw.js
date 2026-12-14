@@ -1,4 +1,4 @@
-const CACHE_NAME = 'Rapport Visite V6';
+const CACHE_NAME = 'Rapport Visite V7';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
