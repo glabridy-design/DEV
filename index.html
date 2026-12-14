@@ -1123,7 +1123,7 @@
             const store = tx.objectStore("chantiers");
             const req = store.getAll();
             return new Promise((resolve) => {
-                req.onsuccess = () => resolve(req.result || []);
+                req.onsuccess = () => resolve((req.result || []).filter(item => item && typeof item === 'object' && item.id));
             });
         } catch(e) { return []; }
     }
@@ -2675,10 +2675,13 @@
                     const rawText = await resConfig.text();
                     try {
                         const cObj = JSON.parse(rawText);
+                        if (!cObj || typeof cObj !== 'object') continue;
+                        if (!cObj.id) cObj.id = Date.now() + Math.floor(Math.random() * 1000);
                         cObj.folderName = d.name;
                         delete cObj.surLeCloud;
 
-                        const idx = listeTousChantiers.findIndex(x => x.id == cObj.id || x.folderName == d.name);
+                        listeTousChantiers = listeTousChantiers.filter(x => x && typeof x === 'object');
+                        const idx = listeTousChantiers.findIndex(x => (x.id && x.id == cObj.id) || (x.folderName && x.folderName == d.name));
 
                         if(idx !== -1) {
                             listeTousChantiers[idx] = {
@@ -4662,4 +4665,3 @@
 </script>
 </body>
 </html>
-
