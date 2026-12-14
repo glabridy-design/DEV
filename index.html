@@ -1139,6 +1139,8 @@
     }
 
     async function sauvegarderUnChantierDansIndexedDB(chantierObj) {
+        if (!chantierObj || typeof chantierObj !== 'object') return;
+        if (!chantierObj.id) chantierObj.id = Date.now() + Math.floor(Math.random() * 1000);
         try {
             const db = await ouvrirDB();
             const tx = db.transaction("chantiers", "readwrite");
@@ -2648,13 +2650,19 @@
         const { user, repo, token } = obtenirIdentifiantsGitHub();
         if(!user || !repo || !token) return alert("Identifiants GitHub non configurés.");
 
-        const urlRoot = `https://api.github.com/repos/${user}/${repo}/contents/`;
+        const urlRoot = `https://api.github.com/repos/${user}/${repo}/contents/?t=${Date.now()}`;
         try {
-            const res = await fetch(urlRoot, { headers: { "Authorization": `token ${token}` } });
+            const res = await fetch(urlRoot, {
+                headers: { "Authorization": `token ${token}`, "Accept": "application/vnd.github.v3+json" },
+                cache: "no-store"
+            });
             if(!res.ok) throw new Error("Code HTTP " + res.status);
 
             const tousLesElements = await res.json();
-            const dossiersChantiers = tousLesElements.filter(item => item.type === "dir");
+            if (!Array.isArray(tousLesElements)) {
+                throw new Error("Réponse GitHub inattendue (pas une liste de dossiers).");
+            }
+            const dossiersChantiers = tousLesElements.filter(item => item && typeof item === 'object' && item.type === "dir" && item.name);
 
             if(dossiersChantiers.length === 0) {
                 alert("ℹ️ Aucun répertoire de chantier n'a été trouvé sur votre espace Cloud.");
@@ -2663,51 +2671,66 @@
 
             let nbCharges = 0;
             for(let d of dossiersChantiers) {
-                const configUrl = `https://api.github.com/repos/${user}/${repo}/contents/${d.name}/config.json`;
+                const configUrl = `https://api.github.com/repos/${user}/${repo}/contents/${encodeURIComponent(d.name)}/config.json?t=${Date.now()}`;
                 const resConfig = await fetch(configUrl, {
                     headers: {
                         "Authorization": `token ${token}`,
                         "Accept": "application/vnd.github.v3.raw"
-                    }
+                    },
+                    cache: "no-store"
                 });
 
                 if(resConfig.ok) {
                     const rawText = await resConfig.text();
                     try {
-                        const cObj = JSON.parse(rawText);
-                        if (!cObj || typeof cObj !== 'object') continue;
+                        let cObj = JSON.parse(rawText);
+                        // Si l'API GitHub renvoie l'enveloppe JSON avec content en base64 au lieu du raw
+                        if (cObj && typeof cObj === 'object' && typeof cObj.content === 'string' && !cObj.nom) {
+                            const decoded = decodeURIComponent(escape(atob(cObj.content.replace(/\s/g, ''))));
+                            cObj = JSON.parse(decoded);
+                        }
+                        if (!cObj || typeof cObj !== 'object' || Array.isArray(cObj)) continue;
                         if (!cObj.id) cObj.id = Date.now() + Math.floor(Math.random() * 1000);
+                        if (!cObj.nom) cObj.nom = d.name;
                         cObj.folderName = d.name;
                         delete cObj.surLeCloud;
 
+                        if (!Array.isArray(listeTousChantiers)) listeTousChantiers = [];
                         listeTousChantiers = listeTousChantiers.filter(x => x && typeof x === 'object');
-                        const idx = listeTousChantiers.findIndex(x => (x.id && x.id == cObj.id) || (x.folderName && x.folderName == d.name));
 
-                        if(idx !== -1) {
+                        const idx = listeTousChantiers.findIndex(x => (x?.id != null && x.id == cObj.id) || (x?.folderName && x.folderName == d.name));
+
+                        if(idx !== -1 && listeTousChantiers[idx]) {
+                            const existant = listeTousChantiers[idx];
                             listeTousChantiers[idx] = {
                                 ...cObj,
-                                puces: listeTousChantiers[idx].puces || [],
-                                notes: listeTousChantiers[idx].notes || [],
-                                planningsGantt: listeTousChantiers[idx].planningsGantt || []
+                                puces: Array.isArray(existant.puces) ? existant.puces : [],
+                                notes: Array.isArray(existant.notes) ? existant.notes : [],
+                                planningsGantt: Array.isArray(existant.planningsGantt) ? existant.planningsGantt : []
                             };
                         } else {
-                            cObj.puces = [];
-                            cObj.notes = [];
-                            cObj.planningsGantt = [];
+                            cObj.puces = Array.isArray(cObj.puces) ? cObj.puces : [];
+                            cObj.notes = Array.isArray(cObj.notes) ? cObj.notes : [];
+                            cObj.planningsGantt = Array.isArray(cObj.planningsGantt) ? cObj.planningsGantt : [];
                             listeTousChantiers.push(cObj);
                         }
 
-                        const chantierAConserver = idx !== -1 ? listeTousChantiers[idx] : listeTousChantiers[listeTousChantiers.length - 1];
-                        await sauvegarderUnChantierDansIndexedDB(chantierAConserver);
-                        nbCharges++;
-                    } catch(e) {}
+                        const chantierAConserver = (idx !== -1 && listeTousChantiers[idx]) ? listeTousChantiers[idx] : listeTousChantiers[listeTousChantiers.length - 1];
+                        if (chantierAConserver && chantierAConserver.id) {
+                            await sauvegarderUnChantierDansIndexedDB(chantierAConserver);
+                            nbCharges++;
+                        }
+                    } catch(e) {
+                        console.warn("Ignoré config.json invalide dans dossier " + d.name, e);
+                    }
                 }
             }
 
             rafraichirVueAccueil();
             alert(`✅ Synchronisation réussie : ${nbCharges} configuration(s) de chantier téléchargée(s) !`);
         } catch(e) {
-            alert("Erreur réseau ou d'identification lors de la synchronisation : " + e.message);
+            console.error("Erreur sync GitHub :", e);
+            alert("Erreur réseau ou d'identification lors de la synchronisation : " + (e?.message || e));
         }
     }
 
@@ -2775,6 +2798,7 @@
 
     function rafraichirVueAccueil() {
         const container = document.getElementById('listeChantiers');
+        listeTousChantiers = (Array.isArray(listeTousChantiers) ? listeTousChantiers : []).filter(c => c && typeof c === 'object' && c.id);
         if (listeTousChantiers.length === 0) { container.innerHTML = "<p>Aucun chantier actif.</p>"; return; }
         container.innerHTML = listeTousChantiers.map(c => `
             <div class="chantier-card" onclick="ouvrirEtChargerChantier('${c.id}')">
