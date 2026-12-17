@@ -4153,7 +4153,8 @@
                             ? ` <span style="color:#b06000; font-weight:bold;">(↳ ⚠️ attend Action ${infoB.predNumero})</span>`
                             : ` <span style="color:#137333;">(↳ ✅ après Action ${infoB.predNumero})</span>`)
                         : '';
-                    return `<div style="font-size:12px; margin-bottom:3px;">${labelSubT} <strong>${t.description}</strong> [${t.entreprise || 'Sans lot'}] — Échéance: ${echFmt} ${bRetard}${tagBloc}</div>`;
+                    const numAction = p.taches.indexOf(t) + 1;
+                    return `<div style="font-size:12px; margin-bottom:3px;">${labelSubT} <strong style="color:#5f6368;">#${numAction}</strong> <strong>${t.description}</strong> [${t.entreprise || 'Sans lot'}] — Échéance: ${echFmt} ${bRetard}${tagBloc}</div>`;
                 }).join('') + `</div>`;
             }
 
@@ -4444,7 +4445,8 @@
                                             const tagBlocPdf = infoB.aUnPredecesseur && infoB.estBloquee
                                                 ? ` <em>(↳ attend Action ${infoB.predNumero}${infoB.predTache?.entreprise ? ' - ' + infoB.predTache.entreprise : ''})</em>`
                                                 : '';
-                                            return `<div style="font-size:7pt; margin-bottom:2px;">${labelSubT} <strong>${t.description}</strong> — Échéance: ${echFmt} ${bRetard}${tagBlocPdf}</div>`;
+                                            const numActionPdf = p.taches.indexOf(t) + 1;
+                                            return `<div style="font-size:7pt; margin-bottom:2px;">${labelSubT} <strong style="color:#5f6368;">#${numActionPdf}</strong> <strong>${t.description}</strong> — Échéance: ${echFmt} ${bRetard}${tagBlocPdf}</div>`;
                                         }).join('') + `</div>`;
                                     }
                                 }
@@ -4762,7 +4764,8 @@
                                 const tagBlocPdf = infoB.aUnPredecesseur && t.statut !== 'resolue' && infoB.estBloquee
                                     ? ` <em>(↳ attend Action ${infoB.predNumero}${infoB.predTache?.entreprise ? ' - ' + infoB.predTache.entreprise : ''})</em>`
                                     : '';
-                                return `<div style="font-size:7pt; margin-bottom:2px;">${labelSubT} <strong>${t.description}</strong> [${t.entreprise || 'Sans lot'}] — Échéance: ${echFmt} ${bRetard}${tagBlocPdf}</div>`;
+                                const numActionPdf = p.taches.indexOf(t) + 1;
+                                return `<div style="font-size:7pt; margin-bottom:2px;">${labelSubT} <strong style="color:#5f6368;">#${numActionPdf}</strong> <strong>${t.description}</strong> [${t.entreprise || 'Sans lot'}] — Échéance: ${echFmt} ${bRetard}${tagBlocPdf}</div>`;
                             }).join('') + `</div>`;
                         }
 
