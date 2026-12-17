@@ -81,6 +81,8 @@
         .status-badge.progress { background: #fdebd0; color: #d35400; border: 1px solid #f5cba7; }
         .status-badge.resolved { background: #d4efdf; color: #1e8449; border: 1px solid #a9dfbf; }
         .status-badge.late-task { background: #fadbd8; color: #d93025; border: 1px solid #f5b7b1; }
+        .status-badge.blocked-task { background: #fff3cd; color: #856404; border: 1px solid #ffeeba; text-transform: none; font-size: 10px; }
+        .status-badge.ready-task { background: #e6f4ea; color: #137333; border: 1px solid #a8dab5; text-transform: none; font-size: 10px; }
 
         .map-filters-box { background: #f8f9fa; border: 1px solid #dadce0; border-radius: 8px; padding: 12px 15px; margin-top: 10px; display: flex; gap: 15px; align-items: center; flex-wrap: wrap; }
         .print-options-box { background: #edf2fa; border: 1px solid #b4cff7; border-radius: 8px; padding: 15px; margin-top: 25px; }
@@ -650,6 +652,9 @@
                             <input type="text" id="nouvelleTacheDescInput" placeholder="Action à réaliser..." style="font-size:13px; padding:8px;">
                             <select id="nouvelleTacheEntrepriseSelect" style="font-size:13px; padding:8px; flex:1; min-width:140px;"></select>
                             <input type="date" id="nouvelleTacheEcheanceInput" style="font-size:13px; padding:8px; width:auto;">
+                            <select id="nouvelleTachePredecesseurSelect" style="font-size:13px; padding:8px; flex:1; min-width:170px;" title="Action précédente (non bloquant, permet d'identifier le point de blocage)">
+                                <option value="">🔗 Dépend de : Aucune</option>
+                            </select>
                             <button type="button" id="btnAjouterOuEditerTache" class="btn btn-small btn-success" style="padding:8px 12px;" onclick="ajouterOuValiderEditerTachePuceActive()">+ Ajouter</button>
                             <button type="button" id="btnAnnulerEditerTache" class="btn btn-small" style="padding:8px 12px; background:#5f6368; display:none;" onclick="annulerModeEditionTache()">Annuler</button>
                         </div>
@@ -2278,94 +2283,112 @@
     ------------------------------------------------------------- */
     async function exporterRapportDuJourIncr() {
         fermerMenuActions();
-        if(!chantierActuel) return alert("Aucun chantier actif sélectionné.");
+        if (!chantierActuel) return alert("Aucun chantier actif sélectionné.");
+        if (typeof JSZip === 'undefined') {
+            return alert("❌ La librairie JSZip (jszip.min.js) n'est pas chargée. Vérifiez que le fichier jszip.min.js est bien présent sur le serveur.");
+        }
 
-        const dateAujourdhui = new Date().toLocaleDateString('fr-FR').replace(/\//g, "-");
-        const nomDossierChantier = obtenirNomDossierChantier(chantierActuel.nom);
-        const nomSousDossierRapport = `Rapport_visite_${dateAujourdhui}`;
+        try {
+            const dateAujourdhui = new Date().toLocaleDateString('fr-FR').replace(/\//g, "-");
+            const nomDossierChantier = obtenirNomDossierChantier(chantierActuel.nom);
+            const nomSousDossierRapport = `Rapport_visite_${dateAujourdhui}`;
 
-        const zip = new JSZip();
+            const zip = new JSZip();
 
-        const pucesCopie = JSON.parse(JSON.stringify(chantierActuel.puces || []));
-        const notesCopie = JSON.parse(JSON.stringify(chantierActuel.notes || []));
-        const planningsCopie = JSON.parse(JSON.stringify(chantierActuel.planningsGantt || []));
-
-        pucesCopie.forEach((p) => {
-            if (p.photos && p.photos.length > 0) {
+            // Construction légère des puces SANS cloner les chaînes Base64 via JSON.stringify
+            const pucesCopie = (chantierActuel.puces || []).map((p) => {
+                const { photos, photo, ...restePuce } = p;
+                const photosSources = Array.isArray(photos) ? photos : (photo ? [photo] : []);
                 const nouveauxChemins = [];
-                p.photos.forEach((photoObjRaw, idxPhoto) => {
+
+                photosSources.forEach((photoObjRaw, idxPhoto) => {
                     const photoObj = normaliserPhotoPuce(photoObjRaw);
                     const photoDataUrl = photoObj.src;
 
-                    if (photoDataUrl && photoDataUrl.startsWith('data:')) {
-                        const ext = photoDataUrl.includes('image/avif') ? 'avif' : (photoDataUrl.includes('image/webp') ? 'webp' : 'jpg');
-                        const nomFichierPhoto = `puce_${p.numero}_photo_${idxPhoto + 1}.${ext}`;
-                        const cheminRelatif = `photos/${nomFichierPhoto}`;
+                    if (photoDataUrl && typeof photoDataUrl === 'string' && photoDataUrl.startsWith('data:') && photoDataUrl.includes(',')) {
+                        try {
+                            const ext = photoDataUrl.includes('image/avif') ? 'avif' : (photoDataUrl.includes('image/webp') ? 'webp' : 'jpg');
+                            const nomFichierPhoto = `puce_${p.numero}_photo_${idxPhoto + 1}.${ext}`;
+                            const cheminRelatif = `photos/${nomFichierPhoto}`;
 
-                        const bytes = convertirDataUrlEnUint8Array(photoDataUrl);
-                        zip.file(cheminRelatif, bytes);
+                            const bytes = convertirDataUrlEnUint8Array(photoDataUrl);
+                            zip.file(cheminRelatif, bytes);
 
-                        nouveauxChemins.push({ src: cheminRelatif, archivee: photoObj.archivee || false, entreprise: photoObj.entreprise || '' });
-                    } else {
-                        nouveauxChemins.push(photoObj);
+                            nouveauxChemins.push({ src: cheminRelatif, archivee: photoObj.archivee || false, entreprise: photoObj.entreprise || '' });
+                        } catch (errImg) {
+                            console.warn("Photo ignorée dans le ZIP (puce " + p.numero + ") :", errImg);
+                        }
+                    } else if (photoObj.src) {
+                        nouveauxChemins.push({ src: photoObj.src, archivee: photoObj.archivee || false, entreprise: photoObj.entreprise || '' });
                     }
                 });
-                p.photos = nouveauxChemins;
-            }
-        });
 
-        notesCopie.forEach((n, idxNote) => {
-            if (n.croquis && n.croquis.startsWith('data:')) {
-                const nomFichierCroquis = `croquis_note_${idxNote + 1}.svg`;
-                const cheminRelatif = `croquis/${nomFichierCroquis}`;
+                return { ...restePuce, photos: nouveauxChemins };
+            });
 
-                const bytes = convertirDataUrlEnUint8Array(n.croquis);
-                zip.file(cheminRelatif, bytes);
+            // Construction légère des notes SANS cloner les croquis Base64
+            const notesCopie = (chantierActuel.notes || []).map((n, idxNote) => {
+                const { croquis, ...resteNote } = n;
+                let croquisVal = croquis || null;
 
-                n.croquis = cheminRelatif;
-            }
-        });
+                if (croquis && typeof croquis === 'string' && croquis.startsWith('data:') && croquis.includes(',')) {
+                    try {
+                        const nomFichierCroquis = `croquis_note_${idxNote + 1}.svg`;
+                        const cheminRelatif = `croquis/${nomFichierCroquis}`;
+                        const bytes = convertirDataUrlEnUint8Array(croquis);
+                        zip.file(cheminRelatif, bytes);
+                        croquisVal = cheminRelatif;
+                    } catch (errCroquis) {
+                        console.warn("Croquis ignoré dans le ZIP (note " + (idxNote + 1) + ") :", errCroquis);
+                    }
+                }
+                return { ...resteNote, croquis: croquisVal };
+            });
 
-        // Sauvegarde structurée de chaque planning Gantt dans un dossier dédié gantt/ du ZIP
-        const indexGanttZip = [];
-        planningsCopie.forEach((plan, idxPlan) => {
-            const nomFichierGantt = `gantt/planning_${idxPlan + 1}_${formaterSanitizedChaine(plan.nom)}.json`;
-            zip.file(nomFichierGantt, JSON.stringify(plan, null, 2));
-            indexGanttZip.push(nomFichierGantt);
-        });
+            // Sauvegarde structurée de chaque planning Gantt dans gantt/ du ZIP
+            const planningsSource = Array.isArray(chantierActuel.planningsGantt) ? chantierActuel.planningsGantt : [];
+            const indexGanttZip = [];
+            planningsSource.forEach((plan, idxPlan) => {
+                const nomFichierGantt = `gantt/planning_${idxPlan + 1}_${formaterSanitizedChaine(plan.nom)}.json`;
+                zip.file(nomFichierGantt, JSON.stringify(plan));
+                indexGanttZip.push(nomFichierGantt);
+            });
 
-        const rapportJsonObj = {
-            type_fichier: "rapport_visite_incremental",
-            chantier_id: chantierActuel.id,
-            nom_chantier: chantierActuel.nom,
-            reference: chantierActuel.reference,
-            date_visite: dateAujourdhui,
-            constatations_puces: pucesCopie,
-            notes_associees: notesCopie,
-            plannings_gantt: planningsCopie,
-            fichiers_gantt_zip: indexGanttZip
-        };
+            const rapportJsonObj = {
+                type_fichier: "rapport_visite_incremental",
+                chantier_id: chantierActuel.id,
+                nom_chantier: chantierActuel.nom,
+                reference: chantierActuel.reference,
+                date_visite: dateAujourdhui,
+                constatations_puces: pucesCopie,
+                notes_associees: notesCopie,
+                fichiers_gantt_zip: indexGanttZip
+            };
 
-        zip.file("rapport.json", JSON.stringify(rapportJsonObj, null, 2));
+            zip.file("rapport.json", JSON.stringify(rapportJsonObj));
 
-        const zipBlob = await zip.generateAsync({ type: "blob" });
-        const zipNomFichierLocal = `${nomDossierChantier}_${nomSousDossierRapport}.zip`;
+            const zipBlob = await zip.generateAsync({ type: "blob" });
+            const zipNomFichierLocal = `${nomDossierChantier}_${nomSousDossierRapport}.zip`;
 
-        const urlBlob = URL.createObjectURL(zipBlob);
-        const a = document.createElement('a');
-        a.href = urlBlob;
-        a.download = zipNomFichierLocal;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(urlBlob);
+            const urlBlob = URL.createObjectURL(zipBlob);
+            const a = document.createElement('a');
+            a.href = urlBlob;
+            a.download = zipNomFichierLocal;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(urlBlob), 2000);
 
-        const driveUrl = obtenirLienDriveActuel();
-        setTimeout(() => {
-            if (confirm(`📦 Archive "${zipNomFichierLocal}" téléchargée en local (avec ${planningsCopie.length} planning(s) Gantt inclus) !\n\nVoulez-vous ouvrir le dossier Google Drive de ce chantier pour y déposer ce rapport ?`)) {
-                window.open(driveUrl, '_blank');
-            }
-        }, 500);
+            const driveUrl = obtenirLienDriveActuel();
+            setTimeout(() => {
+                if (confirm(`📦 Archive "${zipNomFichierLocal}" téléchargée en local (avec ${planningsSource.length} planning(s) Gantt inclus) !\n\nVoulez-vous ouvrir le dossier Google Drive de ce chantier pour y déposer ce rapport ?`)) {
+                    window.open(driveUrl, '_blank');
+                }
+            }, 500);
+        } catch (err) {
+            console.error("Erreur lors de l'export ZIP :", err);
+            alert("❌ Erreur lors de la génération de l'archive ZIP : " + (err?.message || err));
+        }
     }
 
     function ouvrirDossierDriveDirectement() {
@@ -3695,10 +3718,49 @@
     }
 
     /* -------------------------------------------------------------
-       LOGIQUE GESTION & ÉDITION DES TÂCHES ET STATUTS
+       LOGIQUE GESTION & ÉDITION DES TÂCHES, STATUTS ET ENCHAÎNEMENTS
     ------------------------------------------------------------- */
+    function obtenirInfoBlocageTache(tache, listeTaches) {
+        if (!tache || !tache.predecesseurId || !Array.isArray(listeTaches)) {
+            return { aUnPredecesseur: false, predTache: null, predNumero: null, estBloquee: false };
+        }
+        const predIdx = listeTaches.findIndex(item => item.id == tache.predecesseurId);
+        if (predIdx === -1) {
+            return { aUnPredecesseur: false, predTache: null, predNumero: null, estBloquee: false };
+        }
+        const predTache = listeTaches[predIdx];
+        const predResolue = (predTache.statut === "resolue" || predTache.faite === true);
+        return {
+            aUnPredecesseur: true,
+            predTache: predTache,
+            predNumero: predIdx + 1,
+            estBloquee: !predResolue
+        };
+    }
+
+    function rafraichirSelecteurPredecesseurTache() {
+        const sel = document.getElementById('nouvelleTachePredecesseurSelect');
+        if (!sel) return;
+        const valCourante = sel.value;
+
+        let optionsHtml = `<option value="">🔗 Dépend de : Aucune</option>`;
+        tachesPuceTemporairesTableau.forEach((t, idx) => {
+            if (indexTacheEnEdition !== null && idx === indexTacheEnEdition) return;
+            const libelle = (t.description || '').length > 35 ? t.description.substring(0, 35) + '…' : (t.description || '');
+            const entTxt = t.entreprise ? ` [${t.entreprise}]` : '';
+            optionsHtml += `<option value="${t.id}">Action ${idx + 1} : ${libelle}${entTxt}</option>`;
+        });
+
+        sel.innerHTML = optionsHtml;
+        if (valCourante && Array.from(sel.options).some(o => o.value === valCourante)) {
+            sel.value = valCourante;
+        }
+    }
+
     function rafraichirListeSousTachesSaisie() {
         const ctn = document.getElementById('listeSousTachesContainer');
+        rafraichirSelecteurPredecesseurTache();
+
         if (tachesPuceTemporairesTableau.length === 0) {
             ctn.innerHTML = "<p style='font-style:italic; font-size:13px; color:#888;'>Aucune action spécifique enregistrée pour ce point.</p>";
             return;
@@ -3715,10 +3777,25 @@
             if (t.statut === "en_cours") labelTacheStatut = '<span class="status-badge progress" style="font-size:10px;">🟠 En cours</span>';
             else if (t.statut === "resolue") labelTacheStatut = '<span class="status-badge resolved" style="font-size:10px;">🟢 Réalisée</span>';
 
+            // Identification visuelle du point de blocage (non bloquant)
+            const infoBlocage = obtenirInfoBlocageTache(t, tachesPuceTemporairesTableau);
+            let badgeDependanceHtml = '';
+            if (infoBlocage.aUnPredecesseur && t.statut !== 'resolue') {
+                const entPred = infoBlocage.predTache.entreprise ? ` (${infoBlocage.predTache.entreprise})` : '';
+                if (infoBlocage.estBloquee) {
+                    badgeDependanceHtml = `<div style="margin-top:4px;"><span class="status-badge blocked-task">↳ ⚠️ Point de blocage : en attente de l'Action ${infoBlocage.predNumero}${entPred}</span></div>`;
+                } else {
+                    badgeDependanceHtml = `<div style="margin-top:4px;"><span class="status-badge ready-task">↳ ✅ Prête (Action ${infoBlocage.predNumero}${entPred} réalisée)</span></div>`;
+                }
+            } else if (infoBlocage.aUnPredecesseur) {
+                badgeDependanceHtml = `<div style="margin-top:4px; font-size:11px; color:#666;">↳ Enchaînée après l'Action ${infoBlocage.predNumero}</div>`;
+            }
+
             return `
-                <div class="task-item-card ${t.statut === 'resolue' ? 'done' : ''}">
+                <div class="task-item-card ${t.statut === 'resolue' ? 'done' : ''}" style="${infoBlocage.estBloquee && t.statut !== 'resolue' ? 'border-left: 4px solid #e67e22;' : ''}">
                     <div class="task-item-header">
-                        <div style="display:flex; align-items:center; gap:8px;">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <span style="font-size:11px; font-weight:bold; color:#5f6368;">#${idx + 1}</span>
                             ${labelTacheStatut}
                             <strong style="${t.statut === 'resolue' ? 'text-decoration:line-through; color:#888;' : ''}">${t.description}</strong>
                         </div>
@@ -3728,6 +3805,8 @@
                             <button type="button" class="btn btn-small btn-danger" style="padding:2px 6px; font-size:11px;" onclick="supprimerSousTacheIndex(${idx})">🗑️</button>
                         </div>
                     </div>
+
+                    ${badgeDependanceHtml}
 
                     <div style="display:flex; gap:6px; margin: 6px 0; flex-wrap:wrap;">
                         <button type="button" class="btn btn-small" style="padding:2px 6px; font-size:10px; background:${t.statut==='a_faire'?'#c0392b':'#e0e0e0'}; color:${t.statut==='a_faire'?'white':'#333'};" onclick="changerStatutSousTache(${idx}, 'a_faire')">🔴 À faire</button>
@@ -3762,6 +3841,10 @@
         document.getElementById('nouvelleTacheEntrepriseSelect').value = t.entreprise || "";
         document.getElementById('nouvelleTacheEcheanceInput').value = t.echeance || "";
 
+        rafraichirSelecteurPredecesseurTache();
+        const selPred = document.getElementById('nouvelleTachePredecesseurSelect');
+        if (selPred) selPred.value = t.predecesseurId ? String(t.predecesseurId) : "";
+
         document.getElementById('labelSousTacheFormTitle').innerText = `✏️ Modifier l'action N° ${idx + 1}`;
         document.getElementById('btnAjouterOuEditerTache').innerText = "✔ Valider la modification";
         document.getElementById('btnAjouterOuEditerTache').className = "btn btn-small btn-warning";
@@ -3773,17 +3856,22 @@
         document.getElementById('nouvelleTacheDescInput').value = "";
         document.getElementById('nouvelleTacheEcheanceInput').value = "";
         document.getElementById('nouvelleTacheEntrepriseSelect').value = "";
+        const selPred = document.getElementById('nouvelleTachePredecesseurSelect');
+        if (selPred) selPred.value = "";
 
         document.getElementById('labelSousTacheFormTitle').innerText = "+ Ajouter une action corrective";
         document.getElementById('btnAjouterOuEditerTache').innerText = "+ Ajouter";
         document.getElementById('btnAjouterOuEditerTache').className = "btn btn-small btn-success";
         document.getElementById('btnAnnulerEditerTache').style.display = "none";
+        rafraichirSelecteurPredecesseurTache();
     }
 
     function ajouterOuValiderEditerTachePuceActive() {
         const desc = document.getElementById('nouvelleTacheDescInput').value.trim();
         const ent = document.getElementById('nouvelleTacheEntrepriseSelect').value;
         const ech = document.getElementById('nouvelleTacheEcheanceInput').value;
+        const selPred = document.getElementById('nouvelleTachePredecesseurSelect');
+        const predIdVal = selPred && selPred.value ? selPred.value : null;
 
         if (!desc) return alert("Veuillez saisir une description pour cette action.");
 
@@ -3791,6 +3879,7 @@
             tachesPuceTemporairesTableau[indexTacheEnEdition].description = desc;
             tachesPuceTemporairesTableau[indexTacheEnEdition].entreprise = ent;
             tachesPuceTemporairesTableau[indexTacheEnEdition].echeance = ech;
+            tachesPuceTemporairesTableau[indexTacheEnEdition].predecesseurId = predIdVal;
         } else {
             tachesPuceTemporairesTableau.push({
                 id: Date.now() + Math.floor(Math.random() * 1000),
@@ -3798,6 +3887,7 @@
                 entreprise: ent,
                 dateCreation: new Date().toLocaleDateString('fr-FR'),
                 echeance: ech,
+                predecesseurId: predIdVal,
                 statut: 'a_faire',
                 faite: false
             });
@@ -3808,7 +3898,13 @@
     }
 
     function supprimerSousTacheIndex(indexTache) {
+        const tacheSupprimee = tachesPuceTemporairesTableau[indexTache];
         tachesPuceTemporairesTableau.splice(indexTache, 1);
+        if (tacheSupprimee && tacheSupprimee.id != null) {
+            tachesPuceTemporairesTableau.forEach(t => {
+                if (t.predecesseurId == tacheSupprimee.id) t.predecesseurId = null;
+            });
+        }
         if (indexTacheEnEdition === indexTache) annulerModeEditionTache();
         rafraichirListeSousTachesSaisie();
     }
@@ -3994,7 +4090,13 @@
                     if (t.statut === "en_cours") labelSubT = '🟠';
                     else if (t.statut === "resolue" || t.faite) labelSubT = '🟢';
 
-                    return `<div style="font-size:12px; margin-bottom:3px;">${labelSubT} <strong>${t.description}</strong> [${t.entreprise || 'Sans lot'}] — Échéance: ${echFmt} ${bRetard}</div>`;
+                    const infoB = obtenirInfoBlocageTache(t, p.taches);
+                    const tagBloc = infoB.aUnPredecesseur && t.statut !== 'resolue'
+                        ? (infoB.estBloquee
+                            ? ` <span style="color:#b06000; font-weight:bold;">(↳ ⚠️ attend Action ${infoB.predNumero})</span>`
+                            : ` <span style="color:#137333;">(↳ ✅ après Action ${infoB.predNumero})</span>`)
+                        : '';
+                    return `<div style="font-size:12px; margin-bottom:3px;">${labelSubT} <strong>${t.description}</strong> [${t.entreprise || 'Sans lot'}] — Échéance: ${echFmt} ${bRetard}${tagBloc}</div>`;
                 }).join('') + `</div>`;
             }
 
@@ -4281,7 +4383,11 @@
                                             const echFmt = t.echeance ? t.echeance.split("-").reverse().join("/") : 'Sans date';
                                             const labelSubT = t.statut === "en_cours" ? '🟠' : '🔴';
 
-                                            return `<div style="font-size:7pt; margin-bottom:2px;">${labelSubT} <strong>${t.description}</strong> — Échéance: ${echFmt} ${bRetard}</div>`;
+                                            const infoB = obtenirInfoBlocageTache(t, p.taches);
+                                            const tagBlocPdf = infoB.aUnPredecesseur && infoB.estBloquee
+                                                ? ` <em>(↳ attend Action ${infoB.predNumero}${infoB.predTache?.entreprise ? ' - ' + infoB.predTache.entreprise : ''})</em>`
+                                                : '';
+                                            return `<div style="font-size:7pt; margin-bottom:2px;">${labelSubT} <strong>${t.description}</strong> — Échéance: ${echFmt} ${bRetard}${tagBlocPdf}</div>`;
                                         }).join('') + `</div>`;
                                     }
                                 }
@@ -4594,7 +4700,11 @@
                                 if (t.statut === "en_cours") labelSubT = '🟠';
                                 else if (t.statut === "resolue" || t.faite) labelSubT = '🟢';
 
-                                return `<div style="font-size:7pt; margin-bottom:2px;">${labelSubT} <strong>${t.description}</strong> [${t.entreprise || 'Sans lot'}] — Échéance: ${echFmt} ${bRetard}</div>`;
+                                const infoB = obtenirInfoBlocageTache(t, p.taches);
+                                const tagBlocPdf = infoB.aUnPredecesseur && t.statut !== 'resolue' && infoB.estBloquee
+                                    ? ` <em>(↳ attend Action ${infoB.predNumero}${infoB.predTache?.entreprise ? ' - ' + infoB.predTache.entreprise : ''})</em>`
+                                    : '';
+                                return `<div style="font-size:7pt; margin-bottom:2px;">${labelSubT} <strong>${t.description}</strong> [${t.entreprise || 'Sans lot'}] — Échéance: ${echFmt} ${bRetard}${tagBlocPdf}</div>`;
                             }).join('') + `</div>`;
                         }
 
