@@ -3738,6 +3738,62 @@
         };
     }
 
+    // Tri topologique par chaîne de dépendance (DFS) :
+    // - Si 3 dépend de 7 qui dépend de 2 -> ordre affiché : 2, 7, 3
+    // - Si aucune dépendance ou même prédécesseur (ex: 7 et 3 dépendent de 2) -> ordre d'apparition (index d'origine / date de création)
+    function trierTachesParDependances(listeTaches) {
+        if (!Array.isArray(listeTaches) || listeTaches.length <= 1) return listeTaches || [];
+
+        const mapParId = new Map();
+        const enfantsParPred = new Map();
+        const racines = [];
+
+        listeTaches.forEach((t, idx) => {
+            if (!t) return;
+            mapParId.set(String(t.id), { t, idx });
+        });
+
+        listeTaches.forEach((t, idx) => {
+            if (!t) return;
+            const predKey = t.predecesseurId ? String(t.predecesseurId) : null;
+            if (predKey && predKey !== String(t.id) && mapParId.has(predKey)) {
+                if (!enfantsParPred.has(predKey)) enfantsParPred.set(predKey, []);
+                enfantsParPred.get(predKey).push({ t, idx });
+            } else {
+                racines.push({ t, idx });
+            }
+        });
+
+        const resultat = [];
+        const visites = new Set();
+
+        function parcourir(noeud) {
+            const key = String(noeud.t.id);
+            if (visites.has(key)) return;
+            visites.add(key);
+            resultat.push(noeud.t);
+
+            const enfants = enfantsParPred.get(key) || [];
+            // Les enfants ayant le même prédécesseur restent dans leur ordre de création (idx d'origine)
+            enfants.sort((a, b) => a.idx - b.idx);
+            enfants.forEach(enfant => parcourir(enfant));
+        }
+
+        // Les racines sans dépendance restent dans leur ordre de création (idx d'origine)
+        racines.sort((a, b) => a.idx - b.idx);
+        racines.forEach(r => parcourir(r));
+
+        // Filet de sécurité en cas de dépendance circulaire
+        listeTaches.forEach((t) => {
+            if (t && !visites.has(String(t.id))) {
+                visites.add(String(t.id));
+                resultat.push(t);
+            }
+        });
+
+        return resultat;
+    }
+
     function rafraichirSelecteurPredecesseurTache() {
         const sel = document.getElementById('nouvelleTachePredecesseurSelect');
         if (!sel) return;
@@ -4081,7 +4137,8 @@
 
             let tachesHtml = "";
             if (p.taches && p.taches.length > 0) {
-                tachesHtml = `<div style="margin-bottom:6px;">` + p.taches.map(t => {
+                const tachesOrdonnees = trierTachesParDependances(p.taches);
+                tachesHtml = `<div style="margin-bottom:6px;">` + tachesOrdonnees.map(t => {
                     const evalR = evaluerRetardTache(t);
                     const bRetard = evalR.enRetard ? `<span class="status-badge late-task">🚨 RETARD (${evalR.joursRetard}j)</span>` : '';
                     const echFmt = t.echeance ? t.echeance.split("-").reverse().join("/") : 'Sans date';
@@ -4371,7 +4428,7 @@
 
                                 let pdfTachesHtml = "";
                                 if (p.taches && p.taches.length > 0) {
-                                    const tachesActivesEnt = p.taches.filter(t => {
+                                    const tachesActivesEnt = trierTachesParDependances(p.taches).filter(t => {
                                         if (t.entreprise && t.entreprise !== entrepriseFiltre) return false;
                                         return t.statut !== "resolue" && !t.faite;
                                     });
@@ -4691,7 +4748,8 @@
 
                         let pdfTachesHtml = "";
                         if (p.taches && p.taches.length > 0) {
-                            pdfTachesHtml = `<div style="margin-bottom:4px;">` + p.taches.map(t => {
+                            const tachesOrdonneesPdf = trierTachesParDependances(p.taches);
+                            pdfTachesHtml = `<div style="margin-bottom:4px;">` + tachesOrdonneesPdf.map(t => {
                                 const evalR = evaluerRetardTache(t);
                                 const bRetard = evalR.enRetard ? `<span class="status-badge late-task">🚨 RETARD (${evalR.joursRetard}j)</span>` : '';
                                 const echFmt = t.echeance ? t.echeance.split("-").reverse().join("/") : 'Sans date';
