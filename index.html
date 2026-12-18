@@ -419,7 +419,7 @@
 <div class="app-container">
 
     <div id="pageAccueil" class="section active">
-        <h1>Rapport de visite V7</h1>
+        <h1>Rapport de visite V8</h1>
 
         <div class="config-box">
             <strong>🔑 Synchronisation Multi-Appareil GitHub (Paramétrages uniquement) :</strong><br>
@@ -590,6 +590,12 @@
                     <input type="checkbox" id="chkAfficherLevees" checked onchange="rafraichirPucesGraphiques(); rafraichirTableauRemarques();">
                     <span style="color:#1e8449;">🟢 Levées</span>
                 </label>
+                <div style="margin-left:auto; display:flex; align-items:center; gap:8px;">
+                    <label for="selectFiltreEntrepriseTerrain" style="margin:0; font-size:13px; color:#1a73e8; font-weight:bold;">🏢 Entreprise :</label>
+                    <select id="selectFiltreEntrepriseTerrain" style="padding:6px 10px; font-size:13px; width:auto; min-width:190px; background:white;" onchange="rafraichirPucesGraphiques(); rafraichirTableauRemarques();">
+                        <option value="">Toutes les entreprises</option>
+                    </select>
+                </div>
             </div>
 
             <div id="zoneSaisiePuce" style="display:none; background:#edf2fa; border:1px solid #b4cff7; padding:15px; border-radius:8px; margin-top:20px;">
@@ -1882,6 +1888,27 @@
         return false;
     }
 
+    // Pour l'affichage/filtrage en réunion (inclut les puces actives, en cours et levées selon les cases cochées)
+    function puceAssocieeEntrepriseFiltreUI(p, nomEntreprise) {
+        if (!nomEntreprise) return true;
+        if (Array.isArray(p.entreprises) && p.entreprises.includes(nomEntreprise)) return true;
+        if (Array.isArray(p.taches) && p.taches.some(t => t && t.entreprise === nomEntreprise)) return true;
+        return false;
+    }
+
+    function rafraichirFiltreEntrepriseTerrain() {
+        const sel = document.getElementById('selectFiltreEntrepriseTerrain');
+        if (!sel || !chantierActuel) return;
+        const valActuelle = sel.value;
+        const setEnt = new Set(chantierActuel.entreprises || []);
+        (chantierActuel.puces || []).forEach(p => {
+            (p.entreprises || []).forEach(e => { if (e) setEnt.add(e); });
+            (p.taches || []).forEach(t => { if (t && t.entreprise) setEnt.add(t.entreprise); });
+        });
+        sel.innerHTML = `<option value="">Toutes les entreprises</option>` +
+            Array.from(setEnt).sort().map(e => `<option value="${e}" ${e === valActuelle ? 'selected' : ''}>${e}</option>`).join('');
+    }
+
     /* -------------------------------------------------------------
        ALGORITHME DE GÉNÉRATION AUTOMATIQUE DE LA SYNTHÈSE DES ÉVOLUTIONS
     ------------------------------------------------------------- */
@@ -2905,6 +2932,9 @@
         document.getElementById('chkAfficherActives').checked = true;
         document.getElementById('chkAfficherEnCours').checked = true;
         document.getElementById('chkAfficherLevees').checked = true;
+        rafraichirFiltreEntrepriseTerrain();
+        const selFiltreEnt = document.getElementById('selectFiltreEntrepriseTerrain');
+        if (selFiltreEnt) selFiltreEnt.value = '';
 
         document.getElementById('printOptSynthese').checked = true;
         document.getElementById('printOptPlans').checked = true;
@@ -3581,6 +3611,7 @@
         const voirActives = document.getElementById('chkAfficherActives').checked;
         const voirEnCours = document.getElementById('chkAfficherEnCours').checked;
         const voirLevees = document.getElementById('chkAfficherLevees').checked;
+        const filtreEnt = document.getElementById('selectFiltreEntrepriseTerrain')?.value || '';
 
         const nomNivActuel = (chantierActuel.niveaux && chantierActuel.niveaux[indexNiveauActuel]) ? chantierActuel.niveaux[indexNiveauActuel].nom : "";
 
@@ -3593,6 +3624,7 @@
                 if (!voirActives && st === "active") return;
                 if (!voirEnCours && st === "en_cours") return;
                 if (!voirLevees && st === "resolue") return;
+                if (filtreEnt && !puceAssocieeEntrepriseFiltreUI(p, filtreEnt)) return;
 
                 const pZones = (p.id === puceSelectionneeId) ? zonesPuceTemporairesTableau : (p.zones || []);
 
@@ -4099,6 +4131,7 @@
         const voirActives = document.getElementById('chkAfficherActives').checked;
         const voirEnCours = document.getElementById('chkAfficherEnCours').checked;
         const voirLevees = document.getElementById('chkAfficherLevees').checked;
+        const filtreEnt = document.getElementById('selectFiltreEntrepriseTerrain')?.value || '';
 
         let html = "";
         chantierActuel.puces.forEach(p => {
@@ -4108,6 +4141,7 @@
             if (!voirActives && st === "active") return;
             if (!voirEnCours && st === "en_cours") return;
             if (!voirLevees && st === "resolue") return;
+            if (filtreEnt && !puceAssocieeEntrepriseFiltreUI(p, filtreEnt)) return;
 
             const nbPics = p.photos ? p.photos.length : 0;
             const nbZones = p.zones ? p.zones.length : 0;
@@ -4185,6 +4219,7 @@
             if(!chantierActuel.entreprises.includes(nom)) {
                 chantierActuel.entreprises.push(nom);
                 document.getElementById('viewEntreprises').innerHTML = chantierActuel.entreprises.map(e => `<span class="enterprise-badge">${e}</span>`).join('');
+                rafraichirFiltreEntrepriseTerrain();
                 input.value = "";
                 const idx = listeTousChantiers.findIndex(c => c.id == chantierActuel.id);
                 if(idx !== -1) listeTousChantiers[idx] = chantierActuel;
